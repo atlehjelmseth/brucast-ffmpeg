@@ -1,0 +1,118 @@
+# Workflow for the public brucast-ffmpeg repository (ADR 0039). Kept in bru's app repo under
+# tools/ffmpeg/ and copied here unchanged; GitHub does not run it there (only the root
+# .github/workflows counts). Public repositories get Linux and macOS minutes for free.
+#
+# On every push: the guard tests and a Linux host build (checks the configure line, the LGPL
+# licence line and that no forbidden decoder slips in). On a tag v<ffmpeg>-<n> (e.g. v8.1.4-1):
+# the Android and iOS builds, attached to a GitHub release with checksums and the source tarball
+# (the LGPL source offer for that app version).
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  guards:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash test/guards.test.sh
+
+  host:
+    needs: guards
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y nasm
+      - uses: actions/cache@v4
+        with:
+          path: work/ffmpeg-*.tar.xz
+          key: src-${{ hashFiles('VERSION') }}
+      - run: ./build-host.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: host-configure
+          path: |
+            out/host/configure-args.txt
+            out/host/configure.out
+
+  android:
+    needs: guards
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: work/ffmpeg-*.tar.xz
+          key: src-${{ hashFiles('VERSION') }}
+      - name: NDK r28c
+        id: ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+          add-to-path: false
+      - run: ./build-android.sh
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+      - name: Pack
+        run: |
+          cd out/android
+          for abi in */; do abi=${abi%/}; tar -czf "../brucast-ffmpeg-android-$abi.tar.gz" "$abi"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: out/brucast-ffmpeg-android-*.tar.gz
+
+  ios:
+    needs: guards
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: work/ffmpeg-*.tar.xz
+          key: src-${{ hashFiles('VERSION') }}
+      - run: brew install gnupg
+      - run: ./build-ios.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios
+          path: |
+            out/ios/*.xcframework.zip
+            out/ios/SHA256SUMS
+            out/ios/device/configure-args.txt
+
+  release:
+    needs: [host, android, ios]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Source offer (exact tarball, patches, scripts)
+        run: |
+          source VERSION
+          curl -fsSLO "https://ffmpeg.org/releases/ffmpeg-${FFMPEG_VERSION}.tar.xz"
+          echo "${FFMPEG_SHA256}  ffmpeg-${FFMPEG_VERSION}.tar.xz" | sha256sum -c
+          mv "ffmpeg-${FFMPEG_VERSION}.tar.xz" dist/
+          git archive --format=tar.gz -o dist/brucast-ffmpeg-scripts.tar.gz HEAD
+          (cd dist && find . -type f ! -name SHA256SUMS.txt -exec sha256sum {} + > SHA256SUMS.txt)
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" --title "${GITHUB_REF_NAME}" \
+            --notes-file README.md $(find dist -type f)

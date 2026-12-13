@@ -1,0 +1,121 @@
+# The FFmpeg components bru ships (ADR 0039 "What is built", minus the decoders ruled out in
+# ADR 0021, decisions of 2026-12-13). This file is the contract: the build scripts read it, and
+# lib/guards.sh refuses to build when a forbidden component shows up here or in the result.
+#
+# Format: <kind> <name>   (kind = demuxer | decoder | parser | bsf | protocol | hwaccel-ios)
+# Names are checked against `./configure --list-<kind>s` of the pinned source (see VERSION).
+#
+# Left out on purpose (do NOT add without a decision recorded in ADR 0021/0039):
+#   decoder ac3, eac3, ac3_fixed, ac3_at, eac3_at  Dolby: only the phone's own system decoders
+#   decoder dca                                    DTS: no decoder of our own in 1.0 (flag convert.dtsDecode)
+#   decoder truehd, mlp                            TrueHD/MLP: same rule as DTS (one decoder family)
+#   all encoders and muxers                        writing stays with AVFoundation / Media3
+#   libavfilter, libavdevice, programs, network    not needed for reading files
+
+# --- Demuxers: containers and raw streams bru reads ---------------------------------------------
+demuxer matroska
+demuxer avi
+demuxer asf
+demuxer flv
+demuxer mov
+demuxer mpegts
+demuxer mpegps
+demuxer ogg
+demuxer flac
+demuxer wav
+demuxer mp3
+demuxer aac
+# Raw Dolby/DTS/TrueHD streams are only demuxed, so the sound can be passed through untouched.
+demuxer ac3
+demuxer eac3
+demuxer dts
+demuxer truehd
+# Text subtitles, converted to WebVTT by the TypeScript subtitle module.
+demuxer srt
+demuxer ass
+demuxer webvtt
+
+# --- Audio decoders: sound the phone cannot decode itself (to PCM, then the platform's AAC) -----
+decoder flac
+decoder opus
+decoder vorbis
+decoder alac
+decoder mp2
+decoder mp3
+decoder aac
+decoder wmav1
+decoder wmav2
+decoder wmapro
+decoder pcm_s16le
+decoder pcm_s16be
+decoder pcm_s24le
+decoder pcm_s24be
+decoder pcm_s32le
+decoder pcm_s32be
+decoder pcm_f32le
+decoder pcm_f32be
+decoder pcm_u8
+decoder pcm_alaw
+decoder pcm_mulaw
+decoder pcm_dvd
+decoder pcm_bluray
+
+# --- Video decoders: H.264/HEVC/AV1 through the hardware where possible; the rest in software ---
+decoder h264
+decoder hevc
+decoder mpeg2video
+decoder mpeg4
+decoder msmpeg4v3
+decoder vc1
+decoder wmv3
+# WMV 7 and 8 (wmv1, wmv2): old Windows videos.
+decoder wmv1
+decoder wmv2
+decoder vp8
+decoder vp9
+# FFmpeg's native av1 decoder only works with a hwaccel (VideoToolbox on A17 Pro and later).
+decoder av1
+
+# --- Picture subtitles, decoded to bitmaps for burn-in at step d --------------------------------
+decoder pgssub
+decoder dvdsub
+decoder dvbsub
+
+# --- Parsers for the streams above (split raw and badly muxed streams into packets) -------------
+parser h264
+parser hevc
+parser av1
+parser vp8
+parser vp9
+parser mpegvideo
+parser mpeg4video
+parser vc1
+parser aac
+parser aac_latm
+parser ac3
+parser dca
+parser mlp
+parser mpegaudio
+parser flac
+parser opus
+parser vorbis
+parser dvdsub
+parser dvbsub
+
+# --- Bitstream filters (repacking compressed packets for the platform writers) ------------------
+bsf h264_mp4toannexb
+bsf hevc_mp4toannexb
+bsf extract_extradata
+bsf vp9_superframe
+bsf vp9_superframe_split
+bsf av1_frame_split
+bsf aac_adtstoasc
+bsf pgs_frame_merge
+
+# --- Input: local files only (no network, ADR 0039). Android content:// URIs use a custom AVIO. --
+protocol file
+
+# --- iOS only: VideoToolbox decoding behind FFmpeg ------------------------------------------------
+hwaccel-ios h264_videotoolbox
+hwaccel-ios hevc_videotoolbox
+hwaccel-ios av1_videotoolbox
